@@ -1,0 +1,15 @@
+/bin/
+coverage.out
+coverage.html
+*.test
+.env
+.DS_Store
+loadtest/results/*.json
+/ledgerd
+.env.*
+!.env.example
+deploy/k8s/secret.yaml
+.idea/
+.vscode/
+# Review notes are never committed.
+REVIEW.md

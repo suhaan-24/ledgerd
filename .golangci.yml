@@ -1,0 +1,33 @@
+version: "2"
+
+linters:
+  # "standard" = errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - bodyclose      # unclosed HTTP response bodies leak connections
+    - errorlint      # use errors.Is/As, %w — wrapped errors matter here
+    - gosec          # common security mistakes
+    - misspell
+    - noctx          # HTTP requests / SQL without a context
+    - revive
+    - rowserrcheck   # forgotten rows.Err() after iterating
+    - sqlclosecheck  # unclosed sql rows / statements
+    - unconvert
+  settings:
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+  exclusions:
+    rules:
+      # Tests may use plain http.Get and ignore some errors deliberately.
+      - path: _test\.go
+        linters: [noctx, gosec, bodyclose]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes: [github.com/suhaan-24/ledgerd]
