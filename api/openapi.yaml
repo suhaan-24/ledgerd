@@ -1,0 +1,550 @@
+openapi: 3.1.0
+info:
+  title: ledgerd
+  version: 1.0.0
+  summary: Double-entry payments ledger API (INR, amounts in paise).
+  description: |
+    All amounts are **integers in paise** (1 INR = 100 paise). There are no
+    floating-point money values anywhere in this API.
+
+    **Try it from this page:**
+    1. `POST /v1/auth/signup`, then `POST /v1/auth/login` and copy `token`.
+    2. Click **Authorize** (top right) and paste the token.
+    3. `POST /v1/accounts` twice, `POST /v1/accounts/{id}/deposit` into one,
+       then `POST /v1/transfers` between them.
+
+    Money-moving endpoints require an `Idempotency-Key` header. Retrying with
+    the same key and body replays the original response (header
+    `Idempotent-Replayed: true`) without moving money again.
+
+    Every error response uses the same envelope:
+
+    ```json
+    {"error": {"code": "insufficient_funds", "message": "..."}}
+    ```
+
+    `code` is stable and safe to switch on; `message` is for humans.
+    Accounts and transfers that belong to someone else return **404**, not
+    403, so the API never confirms that another user's ID exists.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+    description: The server this page is served from
+
+tags:
+  - name: auth
+    description: Signup and login
+  - name: accounts
+    description: Wallets, deposits and ledger history
+  - name: transfers
+    description: Moving money between wallets
+  - name: health
+    description: Liveness and readiness probes
+
+# Default: every operation requires a bearer token. Public operations
+# (health, signup, login) override this with `security: []`.
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/auth/signup:
+    post:
+      tags: [auth]
+      operationId: signup
+      summary: Create a user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+            example: { email: asha@example.com, password: correct-horse-42 }
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409":
+          description: Email already registered (case-insensitive)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: email_taken, message: an account with this email already exists } }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Exchange email and password for a JWT
+      description: |
+        Rate limited per client IP and per target email (10 attempts per
+        15 minutes), so rotating IPs does not allow unlimited guessing.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+            example: { email: asha@example.com, password: correct-horse-42 }
+      responses:
+        "200":
+          description: Token issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/accounts:
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      summary: Create a wallet for the logged-in user
+      description: The body may be empty or `{}`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "201":
+          description: Account created with balance 0
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: The user already has MAX_ACCOUNTS_PER_USER accounts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: account_limit_reached, message: this user already has the maximum number of accounts } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      summary: List the logged-in user's wallets
+      responses:
+        "200":
+          description: The caller's accounts, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/accounts/{id}:
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      summary: Get an account and its balance (owner only)
+      parameters:
+        - $ref: "#/components/parameters/AccountID"
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/accounts/{id}/deposit:
+    post:
+      tags: [accounts]
+      operationId: deposit
+      summary: Simulated top-up (idempotent)
+      description: |
+        Moves money from the system "external" account into this account,
+        as a normal double-entry transfer with `kind: deposit`.
+
+        Demo safeguards: at most DAILY_DEPOSIT_LIMIT_PAISE per user per
+        rolling 24 hours (422 `daily_deposit_limit_exceeded`), and the
+        endpoint can be switched off (422 `deposits_disabled`).
+      parameters:
+        - $ref: "#/components/parameters/AccountID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DepositRequest" }
+            example: { amount: 50000 }
+      responses:
+        "201":
+          description: Deposit completed (or replayed)
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InProgress" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/accounts/{id}/entries:
+    get:
+      tags: [accounts]
+      operationId: listEntries
+      summary: Ledger entries for an account, newest first (cursor pagination)
+      parameters:
+        - $ref: "#/components/parameters/AccountID"
+        - name: limit
+          in: query
+          description: Page size, 1-100 (default 20). Out-of-range values return 400.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          description: The `next_cursor` from the previous page. Opaque and signed.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of entries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EntriesPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/transfers:
+    post:
+      tags: [transfers]
+      operationId: createTransfer
+      summary: Transfer money between two accounts (idempotent)
+      description: |
+        The caller must own `from_account_id`. Both accounts are locked in
+        ascending ID order, two ledger entries (debit and credit) and an
+        outbox event are written, all in one transaction.
+
+        Outcomes such as `insufficient_funds` are stored under the
+        idempotency key and replayed; validation errors (400) and 404s are
+        not, so the request can be fixed and retried with the same key.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransferRequest" }
+      responses:
+        "201":
+          description: Transfer completed (or replayed)
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InProgress" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /v1/transfers/{id}:
+    get:
+      tags: [transfers]
+      operationId: getTransfer
+      summary: Get a transfer (visible to the owner of either account)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The transfer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: Liveness probe
+      description: Returns 200 while the process can serve HTTP. Does not check the database.
+      security: []
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+              example: { status: ok }
+
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readyz
+      summary: Readiness probe
+      description: 200 when the database is reachable; 503 when it is not or the instance is shutting down.
+      security: []
+      responses:
+        "200":
+          description: Ready to receive traffic
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+              example: { status: ready }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Paste the `token` returned by POST /v1/auth/login.
+
+  parameters:
+    AccountID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Client-generated unique key (a UUID is ideal; 1-255 printable ASCII
+        characters, no spaces). Scoped per user. Same key + same request
+        replays the stored response; same key + different request returns
+        422 `idempotency_key_reused`. Keys expire after IDEMPOTENCY_TTL (24h).
+      schema: { type: string, minLength: 1, maxLength: 255 }
+      example: 9b2f6c1e-3a5d-4c1e-8f7a-2d4b6e8a0c1f
+
+  headers:
+    IdempotentReplayed:
+      description: Present and `true` when the response was replayed from the idempotency store.
+      schema: { type: string, enum: ["true"] }
+
+  schemas:
+    Paise:
+      type: integer
+      format: int64
+      minimum: 1
+      description: Amount in paise (1 INR = 100 paise). Must be a JSON integer; strings, decimals and exponents are rejected.
+      example: 50000
+
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password:
+          type: string
+          minLength: 10
+          maxLength: 72
+          description: 10-72 bytes with at least one letter and one digit.
+
+    User:
+      type: object
+      required: [id, email, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        created_at: { type: string, format: date-time }
+
+    Token:
+      type: object
+      required: [token, token_type, expires_at]
+      properties:
+        token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_at: { type: string, format: date-time }
+
+    Account:
+      type: object
+      required: [id, balance, currency, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        balance: { type: integer, format: int64, minimum: 0, description: Balance in paise. }
+        currency: { type: string, enum: [INR] }
+        status: { type: string, enum: [active, frozen, closed] }
+        created_at: { type: string, format: date-time }
+
+    DepositRequest:
+      type: object
+      additionalProperties: false
+      required: [amount]
+      properties:
+        amount: { $ref: "#/components/schemas/Paise" }
+
+    TransferRequest:
+      type: object
+      additionalProperties: false
+      required: [from_account_id, to_account_id, amount]
+      properties:
+        from_account_id: { type: string, format: uuid }
+        to_account_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/Paise" }
+
+    Transfer:
+      type: object
+      required: [id, kind, to_account_id, amount, currency, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [deposit, transfer] }
+        from_account_id:
+          type: string
+          format: uuid
+          description: Omitted for deposits.
+        to_account_id: { type: string, format: uuid }
+        amount: { $ref: "#/components/schemas/Paise" }
+        currency: { type: string, enum: [INR] }
+        created_at: { type: string, format: date-time }
+
+    Entry:
+      type: object
+      required: [id, transfer_id, amount, balance_after, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        transfer_id: { type: string, format: uuid }
+        amount:
+          type: integer
+          format: int64
+          description: Negative for a debit, positive for a credit (paise).
+        balance_after: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+
+    EntriesPage:
+      type: object
+      required: [entries, next_cursor]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/Entry" }
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` to get the next page; null on the last page.
+
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable, machine-readable error code.
+            message:
+              type: string
+              description: Human-readable explanation.
+
+  responses:
+    BadRequest:
+      description: |
+        Malformed request. Codes include `empty_body`, `malformed_json`,
+        `duplicate_key`, `unknown_field`, `invalid_field`, `invalid_id`,
+        `amount_missing`, `amount_null`, `amount_wrong_type`,
+        `amount_not_integer`, `amount_not_positive`, `amount_out_of_range`,
+        `idempotency_key_missing`, `idempotency_key_invalid`,
+        `invalid_limit`, `invalid_cursor`, `invalid_email`, `weak_password`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: amount_not_integer, message: amount must be a whole number of paise (no decimals or exponents) } }
+    Unauthorized:
+      description: Missing, malformed, expired or invalid token (`unauthorized`), or wrong credentials (`invalid_credentials`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: unauthorized, message: a valid bearer token is required } }
+    NotFound:
+      description: Resource does not exist or belongs to another user.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: account_not_found, message: account not found } }
+    InProgress:
+      description: Another request with this Idempotency-Key is still running.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: request_in_progress, message: a request with this Idempotency-Key is still being processed } }
+    Unprocessable:
+      description: |
+        Valid request that breaks a business rule. Codes: `same_account`,
+        `amount_exceeds_limit`, `insufficient_funds`, `account_frozen`,
+        `account_closed`, `balance_limit_exceeded`, `amount_overflow`,
+        `daily_deposit_limit_exceeded`, `deposits_disabled`,
+        `idempotency_key_reused`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: insufficient_funds, message: the source account balance is too low } }
+    TooLarge:
+      description: Request body exceeds MAX_BODY_BYTES.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: body_too_large, message: request body must not exceed 65536 bytes } }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: unsupported_media_type, message: Content-Type must be application/json } }
+    RateLimited:
+      description: Too many requests. Retry after the number of seconds in `Retry-After`.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: rate_limited, message: too many requests; retry after the number of seconds in Retry-After } }
+    ServiceUnavailable:
+      description: |
+        Temporary problem; safe to retry with the same Idempotency-Key.
+        Codes: `db_unavailable`, `timeout`, `contention`, `not_ready`, `shutting_down`.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: db_unavailable, message: the database is temporarily unavailable; retry later } }

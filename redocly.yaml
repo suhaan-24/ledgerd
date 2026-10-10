@@ -1,0 +1,8 @@
+# Used by CI: npx @redocly/cli lint api/openapi.yaml
+extends:
+  - recommended
+rules:
+  # Health endpoints are intentionally public; we declare security: [] there.
+  security-defined: error
+  # Probes have no meaningful 4xx responses.
+  operation-4xx-response: off
