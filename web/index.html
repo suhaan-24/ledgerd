@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ledgerd demo</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#16181d; --muted:#626a76; --line:#e2e5ea; --accent:#2457d6; --bad:#b42318; --good:#067647; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111317; --card:#1a1d23; --ink:#e8eaed; --muted:#9aa1ab; --line:#2b3038; --accent:#7ea2ff; --bad:#ff8a80; --good:#6bd49b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 12px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-top:16px; }
+  form { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input, select, button { font:inherit; padding:7px 10px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--ink); min-width:0; }
+  input, select { flex: 1 1 160px; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  code { font-size: 12px; }
+  #msg { min-height: 22px; margin-top: 12px; font-size: 14px; }
+  .err { color: var(--bad); } .ok { color: var(--good); }
+  [hidden] { display: none !important; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <div>
+      <h1>ledgerd demo</h1>
+      <div class="muted">A plain HTML page that calls the public API, like any other client. <a href="/docs">API docs</a></div>
+    </div>
+    <button id="logout" class="ghost" hidden>Log out</button>
+  </div>
+
+  <section id="auth">
+    <h2>Log in or sign up</h2>
+    <form id="auth-form">
+      <input id="email" type="email" placeholder="email" autocomplete="username" required>
+      <input id="password" type="password" placeholder="password (10+ chars, letter + digit)" autocomplete="current-password" required>
+      <button type="submit" data-action="login">Log in</button>
+      <button type="submit" data-action="signup" class="ghost">Sign up</button>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <section>
+      <div class="row"><h2>Wallets</h2><button id="new-wallet" class="ghost">+ New wallet</button></div>
+      <table><thead><tr><th>Wallet</th><th>Status</th><th class="num">Balance</th><th></th></tr></thead><tbody id="wallets"></tbody></table>
+    </section>
+
+    <section>
+      <h2>Deposit</h2>
+      <form id="deposit-form">
+        <select id="deposit-to" required></select>
+        <input id="deposit-amount" placeholder="amount in ₹, e.g. 500 or 12.50" inputmode="decimal" required>
+        <button type="submit">Deposit</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Transfer</h2>
+      <form id="transfer-form">
+        <select id="transfer-from" required></select>
+        <input id="transfer-to" placeholder="destination wallet ID" required>
+        <input id="transfer-amount" placeholder="amount in ₹" inputmode="decimal" required>
+        <button type="submit">Send</button>
+      </form>
+      <div class="muted">Each submit generates a new Idempotency-Key. A network retry of the same submit reuses it.</div>
+    </section>
+
+    <section id="entries-section" hidden>
+      <h2>Entries for <code id="entries-for"></code></h2>
+      <table><thead><tr><th>Time</th><th>Transfer</th><th class="num">Amount</th><th class="num">Balance after</th></tr></thead><tbody id="entries"></tbody></table>
+      <button id="more" class="ghost" hidden>Load more</button>
+    </section>
+  </div>
+
+  <div id="msg" role="status"></div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
