@@ -1,0 +1,51 @@
+# `docker compose up --build` gives a working API on http://localhost:8080
+# (Swagger UI at http://localhost:8080/docs).
+#
+# Postgres is published on host port 5433, not 5432, so it does not clash
+# with a Postgres already installed on the host.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ledgerd
+      POSTGRES_PASSWORD: ledgerd   # local development only
+      POSTGRES_DB: ledgerd
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledgerd -d ledgerd"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://ledgerd:ledgerd@db:5432/ledgerd?sslmode=disable
+      # Local development only. Real deployments inject a random secret
+      # (k8s Secret, Render env var); never commit a real one.
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-secret-change-me-0123456789}
+      LOG_LEVEL: info
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-10}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-20}
+      AUTH_RATE_LIMIT_RPS: ${AUTH_RATE_LIMIT_RPS:-1}
+      AUTH_RATE_LIMIT_BURST: ${AUTH_RATE_LIMIT_BURST:-10}
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # distroless has no curl; the binary probes itself.
+      test: ["CMD", "/ledgerd", "-healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    # Give in-flight requests time to drain on `docker compose down`
+    # (Docker's default is 10s, our SHUTDOWN_TIMEOUT default is 15s).
+    stop_grace_period: 20s
+
+volumes:
+  pgdata:

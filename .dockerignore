@@ -1,0 +1,12 @@
+.git
+.github
+deploy
+loadtest
+docs
+*.md
+coverage.out
+bin/
+.env
+.env.*
+coverage*
+REVIEW.md

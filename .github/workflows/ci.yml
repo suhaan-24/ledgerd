@@ -1,0 +1,106 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Latest patch release, not the go.mod minimum: 1.26.0 itself has
+          # known standard-library vulnerabilities.
+          go-version: '1.26.x'
+          check-latest: true
+      - name: go vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Latest patch release, not the go.mod minimum: 1.26.0 itself has
+          # known standard-library vulnerabilities.
+          go-version: '1.26.x'
+          check-latest: true
+      # Fails if a route exists in the router but not in the spec (or vice versa).
+      - name: Every route is documented in api/openapi.yaml
+        run: go test -count=1 -run 'TestRoutesMatchOpenAPISpec' ./internal/api/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate api/openapi.yaml
+        run: npx --yes @redocly/cli@2.77.0 lint api/openapi.yaml
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      # Real Postgres for integration tests. Each test creates and drops its
+      # own database on this server, so tests never share rows.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ledgerd
+          POSTGRES_PASSWORD: ledgerd
+          POSTGRES_DB: ledgerd
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ledgerd -d ledgerd"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://ledgerd:ledgerd@localhost:5432/ledgerd?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Latest patch release, not the go.mod minimum: 1.26.0 itself has
+          # known standard-library vulnerabilities.
+          go-version: '1.26.x'
+          check-latest: true
+      - name: go test -race
+        run: go test -race -count=1 -coverpkg=./internal/... -coverprofile=coverage.out ./...
+      # Run the unit tests many times: a test that fails 1 run in 16 (we had
+      # one) passes a single CI run most of the time and goes unnoticed.
+      - name: Flakiness check (unit tests x20)
+        run: go test -short -count=20 ./internal/...
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -1
+      - name: Fuzz smoke test (10s each)
+        run: |
+          go test -run='^$' -fuzz=FuzzParseAmount -fuzztime=10s ./internal/ledger/
+          go test -run='^$' -fuzz=FuzzDecodeTransferRequest -fuzztime=10s ./internal/api/
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: docker build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ledgerd:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image runs as non-root
+        run: test "$(docker image inspect ledgerd:ci --format '{{.Config.User}}')" = "65532:65532"
