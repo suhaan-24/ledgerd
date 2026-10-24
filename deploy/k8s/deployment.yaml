@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledgerd
+  namespace: ledgerd
+  labels: { app: ledgerd }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ledgerd }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # never drop below 2 ready pods during a rollout
+      maxSurge: 1
+  template:
+    metadata:
+      labels: { app: ledgerd }
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false # the app never talks to the k8s API
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: ledgerd
+          image: ledgerd:dev # kind: loaded with `kind load docker-image`
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+          envFrom:
+            - configMapRef: { name: ledgerd-config }
+            - secretRef: { name: ledgerd-secrets }
+          # Liveness: restart only if the process itself is wedged. It does
+          # not check the DB, so a DB outage cannot cause a restart storm.
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # Readiness: take the pod out of the Service when the DB is
+          # unreachable or the pod is shutting down.
+          # timeoutSeconds 3 > the handler's own 2s DB-ping bound, and 3
+          # failures in a row are needed: a briefly saturated pool must not
+          # pull a healthy pod out of the Service (that shifts its load onto
+          # the other replica and can cascade). On shutdown the pod leaves
+          # the Service as soon as it is marked Terminating anyway.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Startup: allow time for DB connection retries and migrations
+          # before liveness starts counting.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

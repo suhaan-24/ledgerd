@@ -1,0 +1,42 @@
+# LOCAL kind CLUSTER ONLY: a throwaway Postgres with no persistence.
+# Production uses a managed database (Neon, RDS, Cloud SQL).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: ledgerd
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_USER, value: ledgerd }
+            - { name: POSTGRES_PASSWORD, value: ledgerd }
+            - { name: POSTGRES_DB, value: ledgerd }
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec: { command: [pg_isready, -U, ledgerd, -d, ledgerd] }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: ledgerd
+spec:
+  selector: { app: postgres }
+  ports:
+    - port: 5432

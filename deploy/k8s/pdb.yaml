@@ -1,0 +1,10 @@
+# Keep at least one replica up during voluntary disruptions (node drains).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ledgerd
+  namespace: ledgerd
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: ledgerd }

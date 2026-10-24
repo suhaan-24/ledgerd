@@ -1,0 +1,23 @@
+# Non-secret configuration. Secrets (DATABASE_URL, JWT_SECRET) live in the
+# ledgerd-secrets Secret: see secret.example.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ledgerd-config
+  namespace: ledgerd
+data:
+  LOG_LEVEL: info
+  # The pod gets 30s to stop (terminationGracePeriodSeconds). We fail
+  # /readyz for 5s so the Service stops routing here, then drain for up to 20s.
+  SHUTDOWN_DELAY: 5s
+  SHUTDOWN_TIMEOUT: 20s
+  REQUEST_TIMEOUT: 10s
+  DB_MAX_CONNS: "10"
+  DB_STATEMENT_TIMEOUT: 5s
+  RATE_LIMIT_RPS: "10"
+  RATE_LIMIT_BURST: "20"
+  AUTH_RATE_LIMIT_RPS: "1"
+  AUTH_RATE_LIMIT_BURST: "10"
+  MAX_ACCOUNTS_PER_USER: "5"
+  DAILY_DEPOSIT_LIMIT_PAISE: "100000000"
+  OUTBOX_WORKERS: "4"
