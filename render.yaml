@@ -1,0 +1,32 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> pick this repo.
+# DATABASE_URL is the only value you paste yourself (Neon's direct URL).
+services:
+  - type: web
+    name: ledgerd
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    # Render waits for this to pass before switching traffic to a new deploy.
+    healthCheckPath: /readyz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false          # prompted for in the dashboard; never committed
+      - key: JWT_SECRET
+        generateValue: true  # Render generates a random 256-bit value
+      - key: TRUST_PROXY
+        value: "true"        # behind Render's proxy: client IP from X-Forwarded-For
+      - key: BCRYPT_COST
+        value: "10"          # free instance has ~0.1 CPU; 12 makes login take seconds
+      - key: DB_MAX_CONNS
+        value: "5"
+      - key: SHUTDOWN_DELAY
+        value: 3s
+      - key: DB_CONNECT_ATTEMPTS
+        value: "10"          # a suspended Neon database can take a few seconds to wake
+      # Public-demo safeguards: anyone on the internet can sign up.
+      - key: MAX_ACCOUNTS_PER_USER
+        value: "5"
+      - key: DAILY_DEPOSIT_LIMIT_PAISE
+        value: "10000000"    # ₹1,00,000 of simulated top-ups per user per 24h
