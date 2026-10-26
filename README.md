@@ -1,7 +1,11 @@
 # ledgerd
 
-**Live API docs:** `https://<your-render-service>.onrender.com/docs` *(add after deploying; see [docs/DEPLOY.md](docs/DEPLOY.md))* ·
-locally: <http://localhost:8080/docs> · demo page: <http://localhost:8080/>
+**Live API docs (Swagger UI): <https://ledgerd.onrender.com/docs>** ·
+web app: <https://ledgerd.onrender.com/> ·
+locally: <http://localhost:8080/docs>
+
+> Hosted on Render's free tier: the service sleeps after 15 minutes without
+> traffic, so the first request after that can take up to a minute.
 
 ledgerd is a payments ledger API in Go. It does the part of a wallet
 product that must never be wrong: moving money between accounts. Every movement
@@ -148,7 +152,7 @@ emails so timing does not reveal who has an account.
 ```sh
 docker compose up --build          # API on :8080, Postgres on host port 5433
 open http://localhost:8080/docs    # Swagger UI
-open http://localhost:8080/        # demo page
+open http://localhost:8080/        # web app
 ```
 
 Without Docker for the app: `make run` (starts only Postgres in Docker).

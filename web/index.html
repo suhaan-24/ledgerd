@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ledgerd demo</title>
+<title>ledgerd</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#16181d; --muted:#626a76; --line:#e2e5ea; --accent:#2457d6; --bad:#b42318; --good:#067647; }
   @media (prefers-color-scheme: dark) { :root { --bg:#111317; --card:#1a1d23; --ink:#e8eaed; --muted:#9aa1ab; --line:#2b3038; --accent:#7ea2ff; --bad:#ff8a80; --good:#6bd49b; } }
@@ -32,8 +32,8 @@
 <main>
   <div class="row">
     <div>
-      <h1>ledgerd demo</h1>
-      <div class="muted">A plain HTML page that calls the public API, like any other client. <a href="/docs">API docs</a></div>
+      <h1>ledgerd</h1>
+      <div class="muted">Double-entry payments ledger: wallets, deposits and transfers in INR. <a href="/docs">API docs</a></div>
     </div>
     <button id="logout" class="ghost" hidden>Log out</button>
   </div>
@@ -56,6 +56,7 @@
 
     <section>
       <h2>Deposit</h2>
+      <div class="muted" style="margin:-8px 0 10px">Test money only: no real payment is made.</div>
       <form id="deposit-form">
         <select id="deposit-to" required></select>
         <input id="deposit-amount" placeholder="amount in ₹, e.g. 500 or 12.50" inputmode="decimal" required>
